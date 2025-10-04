@@ -1,0 +1,214 @@
+---
+title: "NYPD Shooting Incident Data Report (2006–2021)"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    fig_caption: true
+    df_print: tibble
+fontsize: 11pt
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = TRUE, warning = TRUE, fig.width = 7, fig.height = 4.5)
+```
+
+# 1. Load Libraries
+
+```{r libraries}
+# Core tidyverse + plotting
+library(tidyverse)
+library(lubridate)
+library(ggplot2)
+
+# Check versions for reproducibility
+sessionInfo()
+```
+
+# 2. Read NYPD Data
+
+```{r read-data}
+# Source: NYC Open Data – NYPD Shooting Incident Data (Historic)
+# The dataset contains incidents up to 2021 for the "historic" table.
+url_NYPD <- "https://data.cityofnewyork.us/api/views/833y-fsy8/rows.csv?accessType=DOWNLOAD"
+NYPD <- read.csv(url_NYPD, stringsAsFactors = FALSE)
+stopifnot(nrow(NYPD) > 0)
+```
+
+# 3. Data Cleaning & Feature Engineering
+
+```{r clean-data}
+NYPD_clean <- NYPD %>%
+  select(
+    OCCUR_DATE, OCCUR_TIME, BORO, PRECINCT,
+    STATISTICAL_MURDER_FLAG, VIC_AGE_GROUP, VIC_SEX, VIC_RACE
+  ) %>%
+  mutate(
+    OCCUR_DATE = mdy(OCCUR_DATE),
+    OCCUR_TIME = hms(OCCUR_TIME),
+    STATISTICAL_MURDER_FLAG = as.logical(STATISTICAL_MURDER_FLAG),
+    Shootings = 1L,
+    Year = year(OCCUR_DATE)
+  ) %>%
+  filter(!is.na(OCCUR_DATE), !is.na(OCCUR_TIME), !is.na(BORO), Year >= 2006, Year <= 2021)
+```
+
+# 4. Figures
+
+## Figure 1 — Shootings by Borough (2006–2021)
+
+```{r fig1, fig.cap="(Figure 1) NYPD Shooting Incidents by Borough (2006–2021)"}
+ggplot(NYPD_clean, aes(x = BORO, fill = BORO)) +
+  geom_bar() +
+  labs(
+    title = "NYPD Shootings Incidents by Borough",
+    subtitle = "(2006–2021)",
+    x = "NYC Boroughs",
+    y = "Total Number of Shootings"
+  ) +
+  guides(fill = "none")
+```
+
+## Figure 2 — Shootings by Year (Counts)
+
+```{r fig2, fig.cap="(Figure 2) NYPD Shooting Incidents by Year (2006–2021)"}
+ggplot(NYPD_clean, aes(x = Year)) +
+  geom_bar(show.legend = FALSE, fill = "lightblue") +
+  scale_x_continuous(breaks = seq(2006, 2021, by = 1)) +
+  labs(
+    title = "NYPD Shootings Incidents by Year",
+    x = "Years (2006–2021)",
+    y = "Total Number of Shootings"
+  )
+```
+
+## Figure 3 — Yearly Trend Line
+
+```{r fig3, fig.cap="(Figure 3) NYPD Shooting Incidents by Year (Line with Points)"}
+year_counts <- NYPD_clean %>%
+  group_by(Year) %>%
+  summarize(Shootings = n(), Murders = sum(STATISTICAL_MURDER_FLAG, na.rm = TRUE), .groups = "drop")
+
+ggplot(year_counts, aes(x = Year, y = Shootings)) +
+  geom_line() +
+  geom_point(linewidth = 0.7, color = "red") +
+  scale_x_continuous(breaks = seq(2006, 2021, by = 1)) +
+  labs(
+    title = "NYPD Shooting Incidents by Year",
+    x = "Years (2006–2021)",
+    y = "Total Number of Shootings"
+  )
+```
+
+## Figure 4 — Borough-wise Trends by Year
+
+```{r fig4, fig.cap="(Figure 4) NYPD Shootings by Borough by Year (2006–2021)"}
+boro_year <- NYPD_clean %>%
+  count(BORO, Year, name = "Shootings")
+
+ggplot(boro_year, aes(x = Year, y = Shootings, color = BORO)) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = seq(2006, 2021, by = 1)) +
+  labs(
+    title = "NYPD Shootings by Borough by Year",
+    subtitle = "(2006–2021)",
+    x = "Year",
+    y = "Number of Shootings",
+    color = "Borough"
+  )
+```
+
+## Figure 5 — Shootings Per Day
+
+```{r fig5, fig.cap="(Figure 5) NYPD Shootings Per Day (2006–2021)"}
+per_day <- NYPD_clean %>%
+  group_by(OCCUR_DATE) %>%
+  summarize(Shootings = n(), .groups = "drop")
+
+ggplot(per_day, aes(x = OCCUR_DATE, y = Shootings)) +
+  geom_line() +
+  scale_x_date(date_labels = "%Y %b") +
+  labs(
+    title = "NYPD Shootings Per Day",
+    subtitle = "(2006–2021)",
+    x = "Date",
+    y = "Shootings per day"
+  )
+```
+
+## Figure 6 — Most Frequent Days in the Calendar Year
+
+```{r fig6, fig.cap="(Figure 6) NYPD Shootings on Calendar Days (Top Two Days Highlighted) (2006–2021)"}
+per_md <- NYPD_clean %>%
+  mutate(MM_DD = format(OCCUR_DATE, "%m-%d")) %>%
+  count(MM_DD, name = "Shootings") %>%
+  arrange(desc(Shootings))
+
+top2 <- head(per_md, 2)
+
+per_md$DateDummy <- as.Date(paste0("2021-", per_md$MM_DD))
+
+ggplot(per_md, aes(x = DateDummy, y = Shootings)) +
+  geom_line() +
+  geom_point(data = top2 %>% mutate(DateDummy = as.Date(paste0("2021-", MM_DD))),
+             aes(x = DateDummy, y = Shootings)) +
+  scale_x_date(date_labels = "%b") +
+  labs(
+    title = "NYPD Shootings on that Day",
+    subtitle = "(2006–2021 aggregated by month-day)",
+    x = "Day of Year",
+    y = "Shootings on that day"
+  )
+```
+
+## Figure 7 — Shootings by Time of Day
+
+```{r fig7, fig.cap="(Figure 7) NYPD Shootings by the Time of Day (2006–2021)"} 
+time_of_day <- NYPD_clean %>%
+  count(OCCUR_TIME, name = "Shootings") %>%
+  arrange(OCCUR_TIME)
+
+ggplot(time_of_day, aes(x = OCCUR_TIME, y = Shootings)) +
+  geom_line() +
+  scale_x_time() +
+  labs(
+    title = "NYPD Shootings by the Time of Day",
+    subtitle = "(2006–2021)",
+    x = "Time of day (24-hour)",
+    y = "Shootings"
+  )
+```
+
+## Figure 8 — Shootings by Hour with Quadratic Fit
+
+```{r fig8, fig.cap="(Figure 8) NYPD Shootings by Hour with Quadratic Fit (2006–2021)"} 
+hourly <- NYPD_clean %>%
+  mutate(Hour = hour(OCCUR_TIME)) %>%
+  count(Hour, name = "Shootings") %>%
+  mutate(Hour2 = Hour^2)
+
+fit <- lm(Shootings ~ Hour + I(Hour^2), data = hourly)
+summary(fit)
+
+ggplot(hourly, aes(x = Hour, y = Shootings)) +
+  geom_point() +
+  stat_smooth(method = "lm", formula = y ~ x + I(x^2), linewidth = 0.8) +
+  labs(
+    title = "NYPD Shootings by Time of Day per Hour",
+    subtitle = "(2006–2021)",
+    x = "Hours (24-hour)",
+    y = "Shootings that Hour"
+  )
+```
+
+# 5. Notes on Reproducibility
+
+- Data is pulled programmatically from NYC Open Data (no local files), ensuring the report knits on any machine with internet access.
+- Required packages are loaded in one place.
+- Figures are generated from the cleaned dataset covering 2006–2021 to match the historic table definition.
+- This R Markdown is designed to **recreate the visuals** from the companion PDF in this repository.
+
+```{r end-session, echo=FALSE}
+sessionInfo()
+```
